@@ -1,4 +1,3 @@
--- enjoy the code
 if not game:IsLoaded() then
     local loadedEvent = game.Loaded
     loadedEvent:Wait()
@@ -91,7 +90,7 @@ gui.Name = "TouchGuiV2"
 gui.Parent = coreGui
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Global
-gui.DisplayOrder = 99999
+gui.DisplayOrder = -1
 gui.Enabled = true
 gui.IgnoreGuiInset = false
 gui.ClipToDeviceSafeArea = false
@@ -343,6 +342,18 @@ task.spawn(function()
                     
                     if currentJumpBtn ~= jBtnDefault then
                         currentJumpBtn = jBtnDefault
+                        
+                        currentJumpBtn:GetPropertyChangedSignal("Visible"):Connect(function()
+                            jumpBtn.Visible = currentJumpBtn.Visible
+                        end)
+                        
+                        currentJumpBtn:GetPropertyChangedSignal("Active"):Connect(function()
+                            jumpBtn.Active = currentJumpBtn.Active
+                        end)
+                        
+                        jumpBtn.Visible = currentJumpBtn.Visible
+                        jumpBtn.Active = currentJumpBtn.Active
+                        
                         currentJumpBtn.ImageTransparency = 1
                         currentJumpBtn:GetPropertyChangedSignal("ImageTransparency"):Connect(function()
                             if currentJumpBtn.ImageTransparency ~= 1 then
@@ -637,16 +648,22 @@ jumpBtn.MouseButton1Down:Connect(function()
         task.wait(0.2)
         while isHoldingJump do
             local hum = getHum()
-            if not isSwim then
-                if hum then
-                    local fm = hum.FloorMaterial
-                    local am = Enum.Material.Air
-                    local sitCheck = hum.Sit
+            if hum then
+                local fm = hum.FloorMaterial
+                local am = Enum.Material.Air
+                local sitCheck = hum.Sit
+                
+                if not isSwim then
                     if fm ~= am then
                         if not sitCheck then
                             lastJumpReq = tick()
                             local hj = Enum.HumanoidStateType.Jumping
                             hum:ChangeState(hj)
+                        end
+                    else
+                        local diff = tick() - lastJumpPress
+                        if diff <= bufferTime then
+                            lastJumpPress = tick()
                         end
                     end
                 end
