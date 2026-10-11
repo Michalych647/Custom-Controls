@@ -1,35 +1,35 @@
 if not game:IsLoaded() then
-    local loadedEvent = game.Loaded
-    loadedEvent:Wait()
+    game.Loaded:Wait()
 end
 
 local Players = game:GetService("Players")
-local localPlayer = Players.LocalPlayer
-local playerGui = localPlayer:WaitForChild("PlayerGui")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
 local touchGui = playerGui:FindFirstChild("TouchGui")
 
 if not touchGui or not touchGui.Enabled then
     return
 end
 
-local players = game:GetService("Players")
-local player = players.LocalPlayer
 local runSvc = game:GetService("RunService")
 local inputSvc = game:GetService("UserInputService")
 local stats = game:GetService("Stats")
+local guiSvc = game:GetService("GuiService")
+local coreGui = game:GetService("CoreGui")
 
-local touchCheck = inputSvc.TouchEnabled
-if not touchCheck then
+if not inputSvc.TouchEnabled then
     return
 end
 
 local scriptKey = "CustomMobControls"
 local env = getgenv()
-local isLoadedKey = env[scriptKey]
-if isLoadedKey then
+if env[scriptKey] then
     return
 end
 env[scriptKey] = true
+
+local JUMP_IDLE = "rbxassetid://120976481677763"
+local JUMP_PRESSED = "rbxassetid://102963053930832"
 
 local baseCoyote = 0.22
 local baseBuffer = 0.28
@@ -44,20 +44,49 @@ local lastGrounded = 0
 local lastJumpPress = 0
 local lastJumpReq = 0
 local isHoldingJump = false
+local holdId = 0
 local isSwim = false
 
 local charConns = {}
 local sysEnabled = true
 local captureAnim = false
 
+local origJump = nil
+local jumpPinned = false
+local lastKMTime = 0
+local kmWindow = 1.5
+
+local kmTypes = {
+    [Enum.UserInputType.Keyboard] = true,
+    [Enum.UserInputType.MouseButton1] = true,
+    [Enum.UserInputType.MouseButton2] = true,
+    [Enum.UserInputType.MouseButton3] = true,
+}
+
+local function sendJumpRequest()
+    local signal = inputSvc.JumpRequest
+    if firesignal then
+        pcall(firesignal, signal)
+        return
+    end
+    if getconnections then
+        local ok, conns = pcall(getconnections, signal)
+        if ok and conns then
+            for _, c in ipairs(conns) do
+                pcall(function()
+                    c:Fire()
+                end)
+            end
+        end
+    end
+end
+
 local function getPing()
-    local net = stats.Network
-    local ssi = net.ServerStatsItem
-    local dp = ssi["Data Ping"]
-    local pingStr = dp:GetValueString()
-    local num = pingStr:match("%d+%.?%d*")
-    local result = tonumber(num)
-    if result then
+    local ok, result = pcall(function()
+        local dp = stats.Network.ServerStatsItem["Data Ping"]
+        return tonumber(dp:GetValueString():match("%d+%.?%d*"))
+    end)
+    if ok and result then
         return result
     end
     return 0
@@ -66,21 +95,28 @@ end
 local function getHum()
     local c = player.Character
     if c then
-        local h = c:FindFirstChildOfClass("Humanoid")
-        return h
+        return c:FindFirstChildOfClass("Humanoid")
     end
     return nil
 end
 
-local coreGui = game:GetService("CoreGui")
-local pGui = player:WaitForChild("PlayerGui")
+local function inputHidOriginal()
+    if tick() - lastKMTime <= kmWindow then
+        return true
+    end
+    local last = inputSvc:GetLastInputType()
+    if kmTypes[last] or last == Enum.UserInputType.MouseMovement then
+        return true
+    end
+    return false
+end
 
 local oldGui1 = coreGui:FindFirstChild("TouchGuiV2")
 if oldGui1 then
     oldGui1:Destroy()
 end
 
-local oldGui2 = pGui:FindFirstChild("JoystickCaptureYeBro")
+local oldGui2 = playerGui:FindFirstChild("JoystickCaptureYeBro")
 if oldGui2 then
     oldGui2:Destroy()
 end
@@ -98,7 +134,7 @@ gui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.FullscreenExtension
 
 local capGui = Instance.new("ScreenGui")
 capGui.Name = "JoystickCaptureYeBro"
-capGui.Parent = pGui
+capGui.Parent = playerGui
 capGui.ResetOnSpawn = false
 capGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
 capGui.DisplayOrder = -99999
@@ -137,114 +173,25 @@ ucBase.CornerRadius = UDim.new(1, 0)
 ucBase.Parent = stickBase
 
 local dots = {}
-
-local dt1 = Instance.new("ImageLabel")
-dt1.Name = "Dot1"
-dt1.Parent = gui
-dt1.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-dt1.BackgroundTransparency = 0.90
-dt1.Size = UDim2.new(0, 8, 0, 8)
-dt1.Position = UDim2.new(0, 0, 0, 0)
-dt1.Visible = false
-dt1.ZIndex = 99991
-dt1.Active = false
-dt1.Selectable = false
-dt1.Rotation = 0
-dt1.BorderSizePixel = 0
-local uc1 = Instance.new("UICorner")
-uc1.CornerRadius = UDim.new(1, 0)
-uc1.Parent = dt1
-table.insert(dots, dt1)
-
-local dt2 = Instance.new("ImageLabel")
-dt2.Name = "Dot2"
-dt2.Parent = gui
-dt2.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-dt2.BackgroundTransparency = 0.85
-dt2.Size = UDim2.new(0, 10, 0, 10)
-dt2.Position = UDim2.new(0, 0, 0, 0)
-dt2.Visible = false
-dt2.ZIndex = 99991
-dt2.Active = false
-dt2.Selectable = false
-dt2.Rotation = 0
-dt2.BorderSizePixel = 0
-local uc2 = Instance.new("UICorner")
-uc2.CornerRadius = UDim.new(1, 0)
-uc2.Parent = dt2
-table.insert(dots, dt2)
-
-local dt3 = Instance.new("ImageLabel")
-dt3.Name = "Dot3"
-dt3.Parent = gui
-dt3.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-dt3.BackgroundTransparency = 0.80
-dt3.Size = UDim2.new(0, 12, 0, 12)
-dt3.Position = UDim2.new(0, 0, 0, 0)
-dt3.Visible = false
-dt3.ZIndex = 99991
-dt3.Active = false
-dt3.Selectable = false
-dt3.Rotation = 0
-dt3.BorderSizePixel = 0
-local uc3 = Instance.new("UICorner")
-uc3.CornerRadius = UDim.new(1, 0)
-uc3.Parent = dt3
-table.insert(dots, dt3)
-
-local dt4 = Instance.new("ImageLabel")
-dt4.Name = "Dot4"
-dt4.Parent = gui
-dt4.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-dt4.BackgroundTransparency = 0.75
-dt4.Size = UDim2.new(0, 14, 0, 14)
-dt4.Position = UDim2.new(0, 0, 0, 0)
-dt4.Visible = false
-dt4.ZIndex = 99991
-dt4.Active = false
-dt4.Selectable = false
-dt4.Rotation = 0
-dt4.BorderSizePixel = 0
-local uc4 = Instance.new("UICorner")
-uc4.CornerRadius = UDim.new(1, 0)
-uc4.Parent = dt4
-table.insert(dots, dt4)
-
-local dt5 = Instance.new("ImageLabel")
-dt5.Name = "Dot5"
-dt5.Parent = gui
-dt5.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-dt5.BackgroundTransparency = 0.70
-dt5.Size = UDim2.new(0, 16, 0, 16)
-dt5.Position = UDim2.new(0, 0, 0, 0)
-dt5.Visible = false
-dt5.ZIndex = 99991
-dt5.Active = false
-dt5.Selectable = false
-dt5.Rotation = 0
-dt5.BorderSizePixel = 0
-local uc5 = Instance.new("UICorner")
-uc5.CornerRadius = UDim.new(1, 0)
-uc5.Parent = dt5
-table.insert(dots, dt5)
-
-local dt6 = Instance.new("ImageLabel")
-dt6.Name = "Dot6"
-dt6.Parent = gui
-dt6.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-dt6.BackgroundTransparency = 0.65
-dt6.Size = UDim2.new(0, 18, 0, 18)
-dt6.Position = UDim2.new(0, 0, 0, 0)
-dt6.Visible = false
-dt6.ZIndex = 99991
-dt6.Active = false
-dt6.Selectable = false
-dt6.Rotation = 0
-dt6.BorderSizePixel = 0
-local uc6 = Instance.new("UICorner")
-uc6.CornerRadius = UDim.new(1, 0)
-uc6.Parent = dt6
-table.insert(dots, dt6)
+for i = 1, 6 do
+    local d = Instance.new("ImageLabel")
+    d.Name = "Dot" .. i
+    d.Parent = gui
+    d.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    d.BackgroundTransparency = 0.95 - 0.05 * i
+    d.Size = UDim2.new(0, 6 + 2 * i, 0, 6 + 2 * i)
+    d.Position = UDim2.new(0, 0, 0, 0)
+    d.Visible = false
+    d.ZIndex = 99991
+    d.Active = false
+    d.Selectable = false
+    d.Rotation = 0
+    d.BorderSizePixel = 0
+    local uc = Instance.new("UICorner")
+    uc.CornerRadius = UDim.new(1, 0)
+    uc.Parent = d
+    table.insert(dots, d)
+end
 
 local stick = Instance.new("ImageButton")
 stick.Name = "CustomStick"
@@ -271,7 +218,7 @@ jumpBtn.BackgroundTransparency = 1
 jumpBtn.Position = UDim2.new(1, -95, 1, -95)
 jumpBtn.Size = UDim2.new(0, 70, 0, 70)
 jumpBtn.ZIndex = 99992
-jumpBtn.Image = "rbxassetid://120976481677763"
+jumpBtn.Image = JUMP_IDLE
 jumpBtn.AutoButtonColor = false
 jumpBtn.Active = true
 jumpBtn.Selectable = false
@@ -291,29 +238,37 @@ local function resetJoystick()
     dragInput = nil
     stickBase.Visible = false
     stick.Visible = false
-    local d1 = dots[1]
-    local d2 = dots[2]
-    local d3 = dots[3]
-    local d4 = dots[4]
-    local d5 = dots[5]
-    local d6 = dots[6]
-    d1.Visible = false
-    d2.Visible = false
-    d3.Visible = false
-    d4.Visible = false
-    d5.Visible = false
-    d6.Visible = false
+    for _, d in ipairs(dots) do
+        d.Visible = false
+    end
     moveVec = Vector3.new(0, 0, 0)
+end
+
+local function updateJumpVisibility()
+    local ob = origJump
+    if not ob or not ob.Parent then
+        return
+    end
+    if ob.Visible then
+        jumpPinned = false
+        jumpBtn.Visible = true
+        jumpBtn.Active = ob.Active
+        return
+    end
+    if jumpPinned or inputHidOriginal() then
+        jumpPinned = true
+        jumpBtn.Visible = true
+        jumpBtn.Active = true
+        return
+    end
+    jumpBtn.Visible = false
+    jumpBtn.Active = ob.Active
 end
 
 local function clearConns()
     for _, c in ipairs(charConns) do
-        local checkC = c
-        if checkC then
-            local isConn = checkC.Connected
-            if isConn then
-                checkC:Disconnect()
-            end
+        if c and c.Connected then
+            c:Disconnect()
         end
     end
     charConns = {}
@@ -323,41 +278,46 @@ task.spawn(function()
     local gotJoy = false
     local gotJump = false
     local currentJumpBtn = nil
-    
+
     while true do
         task.wait(0.1)
-        local tGuiCheck = pGui:FindFirstChild("TouchGui")
+
+        if gui.Parent ~= coreGui then
+            pcall(function()
+                gui.Parent = coreGui
+            end)
+        end
+        if capGui.Parent ~= playerGui then
+            pcall(function()
+                capGui.Parent = playerGui
+            end)
+        end
+        gui.Enabled = true
+        capGui.Enabled = sysEnabled
+
+        local tGuiCheck = playerGui:FindFirstChild("TouchGui")
         if tGuiCheck then
             local tcf = tGuiCheck:FindFirstChild("TouchControlFrame")
             if tcf then
                 local jBtnDefault = tcf:FindFirstChild("JumpButton")
                 if jBtnDefault then
                     if not gotJump then
-                        local jpos = jBtnDefault.Position
-                        local jsz = jBtnDefault.Size
-                        jumpBtn.Position = jpos
-                        jumpBtn.Size = jsz
+                        jumpBtn.Position = jBtnDefault.Position
+                        jumpBtn.Size = jBtnDefault.Size
                         gotJump = true
                     end
-                    
+
                     if currentJumpBtn ~= jBtnDefault then
                         currentJumpBtn = jBtnDefault
-                        
-                        currentJumpBtn:GetPropertyChangedSignal("Visible"):Connect(function()
-                            jumpBtn.Visible = currentJumpBtn.Visible
-                        end)
-                        
-                        currentJumpBtn:GetPropertyChangedSignal("Active"):Connect(function()
-                            jumpBtn.Active = currentJumpBtn.Active
-                        end)
-                        
-                        jumpBtn.Visible = currentJumpBtn.Visible
-                        jumpBtn.Active = currentJumpBtn.Active
-                        
-                        currentJumpBtn.ImageTransparency = 1
-                        currentJumpBtn:GetPropertyChangedSignal("ImageTransparency"):Connect(function()
-                            if currentJumpBtn.ImageTransparency ~= 1 then
-                                currentJumpBtn.ImageTransparency = 1
+                        origJump = jBtnDefault
+
+                        jBtnDefault:GetPropertyChangedSignal("Visible"):Connect(updateJumpVisibility)
+                        jBtnDefault:GetPropertyChangedSignal("Active"):Connect(updateJumpVisibility)
+
+                        jBtnDefault.ImageTransparency = 1
+                        jBtnDefault:GetPropertyChangedSignal("ImageTransparency"):Connect(function()
+                            if jBtnDefault.ImageTransparency ~= 1 then
+                                jBtnDefault.ImageTransparency = 1
                             end
                         end)
                     end
@@ -365,26 +325,20 @@ task.spawn(function()
 
                 local dFrame = tcf:FindFirstChild("DynamicThumbstickFrame")
                 local sThumb = tcf:FindFirstChild("DynamicThumbstick")
-                local joyUI = nil
-
-                if dFrame then
-                    joyUI = dFrame
-                elseif sThumb then
-                    joyUI = sThumb
-                end
+                local joyUI = dFrame or sThumb
 
                 if joyUI then
                     if not gotJoy then
-                        local jpos2 = joyUI.Position
-                        local jsz2 = joyUI.Size
-                        capArea.Position = jpos2
-                        capArea.Size = jsz2
+                        capArea.Position = joyUI.Position
+                        capArea.Size = joyUI.Size
                         gotJoy = true
                     end
                     joyUI:Destroy()
                 end
             end
         end
+
+        updateJumpVisibility()
     end
 end)
 
@@ -411,12 +365,8 @@ local function hookVehicleController()
             elseif mz > 0.1 then
                 thr = -1
             end
-
-            local mx = moveVec.X
-            local str = math.clamp(mx, -1, 1)
-
             vs.ThrottleFloat = thr
-            vs.SteerFloat = str
+            vs.SteerFloat = math.clamp(moveVec.X, -1, 1)
         end
         return mv, iv
     end
@@ -453,8 +403,7 @@ local function setupCharacter(c)
         if not h then
             return
         end
-        local isSit = h.Sit
-        if isSit then
+        if h.Sit then
             hookVehicleController()
         else
             unhookVehicleController()
@@ -462,8 +411,7 @@ local function setupCharacter(c)
     end)
     table.insert(charConns, seatConn)
 
-    local initialSit = hum.Sit
-    if initialSit then
+    if hum.Sit then
         hookVehicleController()
     end
 
@@ -473,10 +421,10 @@ local function setupCharacter(c)
             lastJumpPress = 0
             task.defer(function()
                 if hum then
-                    local hs = hum:GetState()
                     local hj = Enum.HumanoidStateType.Jumping
-                    if hs ~= hj then
+                    if hum:GetState() ~= hj then
                         lastJumpReq = tick()
+                        sendJumpRequest()
                         hum:ChangeState(hj)
                     end
                 end
@@ -485,44 +433,31 @@ local function setupCharacter(c)
     end
 
     local stateConn = hum.StateChanged:Connect(function(old, new)
-        local sw = Enum.HumanoidStateType.Swimming
-        if new == sw then
-            isSwim = true
-        else
-            isSwim = false
-        end
+        isSwim = new == Enum.HumanoidStateType.Swimming
 
-        local ff = Enum.HumanoidStateType.Freefall
-        if new == ff then
-            local tDiff = tick() - lastJumpReq
-            if tDiff > 0.25 then
+        if new == Enum.HumanoidStateType.Freefall then
+            if tick() - lastJumpReq > 0.25 then
                 lastGrounded = tick()
             end
         end
 
-        local ld = Enum.HumanoidStateType.Landed
-        if new == ld then
+        if new == Enum.HumanoidStateType.Landed then
             handleLand()
         end
 
-        local rn = Enum.HumanoidStateType.Running
-        if new == rn then
+        if new == Enum.HumanoidStateType.Running then
             handleLand()
         end
 
-        local rnp = Enum.HumanoidStateType.RunningNoPhysics
-        if new == rnp then
+        if new == Enum.HumanoidStateType.RunningNoPhysics then
             handleLand()
         end
     end)
     table.insert(charConns, stateConn)
 
     local floorConn = hum:GetPropertyChangedSignal("FloorMaterial"):Connect(function()
-        local fm = hum.FloorMaterial
-        local am = Enum.Material.Air
-        if fm == am then
-            local tDiff2 = tick() - lastJumpReq
-            if tDiff2 > 0.25 then
+        if hum.FloorMaterial == Enum.Material.Air then
+            if tick() - lastJumpReq > 0.25 then
                 lastGrounded = tick()
             end
         else
@@ -533,17 +468,16 @@ local function setupCharacter(c)
 end
 
 local function ensureUI()
-    local gCheck = gui
-    if not gCheck then
+    if not gui or not gui.Parent then
         return
     end
-    local gp = gCheck.Parent
-    if not gp then
-        return
-    end
-    gCheck.Enabled = true
+    gui.Enabled = true
     capGui.Enabled = sysEnabled
-    jumpBtn.Visible = true
+    if origJump then
+        updateJumpVisibility()
+    else
+        jumpBtn.Visible = true
+    end
 end
 
 task.spawn(function()
@@ -560,9 +494,8 @@ task.spawn(function()
     end
 end)
 
-local cCheck = player.Character
-if cCheck then
-    setupCharacter(cCheck)
+if player.Character then
+    setupCharacter(player.Character)
 end
 
 player.CharacterAdded:Connect(function(c)
@@ -585,20 +518,20 @@ local function reqJump()
         return
     end
 
+    sendJumpRequest()
+
     if isSwim then
         hum.Jump = true
         return
     end
 
-    local sitCheck = hum.Sit
-    if sitCheck then
+    if hum.Sit then
         hum.Sit = false
         hum.Jump = true
         lastJumpReq = tick()
         task.defer(function()
             if hum then
-                local hj = Enum.HumanoidStateType.Jumping
-                hum:ChangeState(hj)
+                hum:ChangeState(Enum.HumanoidStateType.Jumping)
             end
         end)
         return
@@ -606,23 +539,14 @@ local function reqJump()
 
     local t = tick()
     local state = hum:GetState()
-    local fm = hum.FloorMaterial
-    local am = Enum.Material.Air
-    local inAir = false
-    if fm == am then
-        inAir = true
-    end
+    local inAir = hum.FloorMaterial == Enum.Material.Air
 
-    local diffT = t - lastGrounded
     local canCoyote = false
-    if diffT <= coyoteTime then
-        if lastGrounded > 0 then
-            canCoyote = true
-        end
+    if t - lastGrounded <= coyoteTime and lastGrounded > 0 then
+        canCoyote = true
     end
 
-    local clmb = Enum.HumanoidStateType.Climbing
-    if state == clmb then
+    if state == Enum.HumanoidStateType.Climbing then
         hum:ChangeState(Enum.HumanoidStateType.Jumping)
         return
     end
@@ -640,29 +564,27 @@ local function reqJump()
 end
 
 jumpBtn.MouseButton1Down:Connect(function()
-    jumpBtn.Image = "rbxassetid://102963053930832"
+    jumpBtn.Image = JUMP_PRESSED
     isHoldingJump = true
+    holdId = holdId + 1
+    local myId = holdId
     reqJump()
 
     task.spawn(function()
         task.wait(0.2)
-        while isHoldingJump do
+        while isHoldingJump and holdId == myId do
             local hum = getHum()
             if hum then
-                local fm = hum.FloorMaterial
-                local am = Enum.Material.Air
-                local sitCheck = hum.Sit
-                
+                sendJumpRequest()
+
                 if not isSwim then
-                    if fm ~= am then
-                        if not sitCheck then
+                    if hum.FloorMaterial ~= Enum.Material.Air then
+                        if not hum.Sit then
                             lastJumpReq = tick()
-                            local hj = Enum.HumanoidStateType.Jumping
-                            hum:ChangeState(hj)
+                            hum:ChangeState(Enum.HumanoidStateType.Jumping)
                         end
                     else
-                        local diff = tick() - lastJumpPress
-                        if diff <= bufferTime then
+                        if tick() - lastJumpPress <= bufferTime then
                             lastJumpPress = tick()
                         end
                     end
@@ -674,61 +596,22 @@ jumpBtn.MouseButton1Down:Connect(function()
 end)
 
 jumpBtn.MouseButton1Up:Connect(function()
-    jumpBtn.Image = "rbxassetid://120976481677763"
+    jumpBtn.Image = JUMP_IDLE
     isHoldingJump = false
 end)
 
 jumpBtn.MouseLeave:Connect(function()
-    jumpBtn.Image = "rbxassetid://120976481677763"
+    jumpBtn.Image = JUMP_IDLE
     isHoldingJump = false
 end)
 
 local function updateJoyVisual(cpos, df)
-    local sx = cpos.X - 22.5
-    local sy = cpos.Y - 22.5
-    stick.Position = UDim2.new(0, sx, 0, sy)
+    stick.Position = UDim2.new(0, cpos.X - 22.5, 0, cpos.Y - 22.5)
 
-    local d1 = dots[1]
-    local rt1 = 1 / 7
-    local dpos1 = startPos + (df * rt1)
-    local ox1 = dpos1.X - (d1.Size.X.Offset / 2)
-    local oy1 = dpos1.Y - (d1.Size.Y.Offset / 2)
-    d1.Position = UDim2.new(0, ox1, 0, oy1)
-
-    local d2 = dots[2]
-    local rt2 = 2 / 7
-    local dpos2 = startPos + (df * rt2)
-    local ox2 = dpos2.X - (d2.Size.X.Offset / 2)
-    local oy2 = dpos2.Y - (d2.Size.Y.Offset / 2)
-    d2.Position = UDim2.new(0, ox2, 0, oy2)
-
-    local d3 = dots[3]
-    local rt3 = 3 / 7
-    local dpos3 = startPos + (df * rt3)
-    local ox3 = dpos3.X - (d3.Size.X.Offset / 2)
-    local oy3 = dpos3.Y - (d3.Size.Y.Offset / 2)
-    d3.Position = UDim2.new(0, ox3, 0, oy3)
-
-    local d4 = dots[4]
-    local rt4 = 4 / 7
-    local dpos4 = startPos + (df * rt4)
-    local ox4 = dpos4.X - (d4.Size.X.Offset / 2)
-    local oy4 = dpos4.Y - (d4.Size.Y.Offset / 2)
-    d4.Position = UDim2.new(0, ox4, 0, oy4)
-
-    local d5 = dots[5]
-    local rt5 = 5 / 7
-    local dpos5 = startPos + (df * rt5)
-    local ox5 = dpos5.X - (d5.Size.X.Offset / 2)
-    local oy5 = dpos5.Y - (d5.Size.Y.Offset / 2)
-    d5.Position = UDim2.new(0, ox5, 0, oy5)
-
-    local d6 = dots[6]
-    local rt6 = 6 / 7
-    local dpos6 = startPos + (df * rt6)
-    local ox6 = dpos6.X - (d6.Size.X.Offset / 2)
-    local oy6 = dpos6.Y - (d6.Size.Y.Offset / 2)
-    d6.Position = UDim2.new(0, ox6, 0, oy6)
+    for i, d in ipairs(dots) do
+        local p = startPos + (df * (i / 7))
+        d.Position = UDim2.new(0, p.X - d.Size.X.Offset / 2, 0, p.Y - d.Size.Y.Offset / 2)
+    end
 
     local dist = df.Magnitude
     local dir = Vector2.new(0, 0)
@@ -736,34 +619,26 @@ local function updateJoyVisual(cpos, df)
         dir = df.Unit
     end
 
-    local intens = dist / 40
-    local clampIntens = math.clamp(intens, 0, 1)
-
-    local vecX = dir.X * clampIntens
-    local vecY = 0
-    local vecZ = dir.Y * clampIntens
-
-    local finalVec = Vector3.new(vecX, vecY, vecZ)
-    moveVec = finalVec
+    local intens = math.clamp(dist / 40, 0, 1)
+    moveVec = Vector3.new(dir.X * intens, 0, dir.Y * intens)
 end
 
 capArea.InputBegan:Connect(function(inp)
-    local en = sysEnabled
-    if not en then
-        return
-    end
-    if isDrag then
+    if not sysEnabled then
         return
     end
 
-    local t1 = Enum.UserInputType.Touch
-    local t2 = Enum.UserInputType.MouseButton1
     local it = inp.UserInputType
+    if it ~= Enum.UserInputType.Touch and it ~= Enum.UserInputType.MouseButton1 then
+        return
+    end
 
-    if it ~= t1 then
-        if it ~= t2 then
+    if isDrag then
+        local st = dragInput and dragInput.UserInputState
+        if dragInput and st ~= Enum.UserInputState.End and st ~= Enum.UserInputState.Cancel then
             return
         end
+        resetJoystick()
     end
 
     if captureAnim then
@@ -774,16 +649,11 @@ capArea.InputBegan:Connect(function(inp)
     isDrag = true
     hasMoved = false
     dragInput = inp
-
-    local px = inp.Position.X
-    local py = inp.Position.Y
-    local sp = Vector2.new(px, py)
-    startPos = sp
+    startPos = Vector2.new(inp.Position.X, inp.Position.Y)
 end)
 
 inputSvc.InputChanged:Connect(function(inp)
-    local en = sysEnabled
-    if not en then
+    if not sysEnabled then
         return
     end
     if not isDrag then
@@ -793,32 +663,18 @@ inputSvc.InputChanged:Connect(function(inp)
         return
     end
 
-    local px = inp.Position.X
-    local py = inp.Position.Y
-    local cpos = Vector2.new(px, py)
+    local cpos = Vector2.new(inp.Position.X, inp.Position.Y)
     local df = cpos - startPos
-    local dist = df.Magnitude
 
     if not hasMoved then
-        if dist > 10 then
+        if df.Magnitude > 10 then
             hasMoved = true
-            local bx = startPos.X - 20
-            local by = startPos.Y - 20
-            stickBase.Position = UDim2.new(0, bx, 0, by)
+            stickBase.Position = UDim2.new(0, startPos.X - 20, 0, startPos.Y - 20)
             stickBase.Visible = true
             stick.Visible = true
-            local d1 = dots[1]
-            local d2 = dots[2]
-            local d3 = dots[3]
-            local d4 = dots[4]
-            local d5 = dots[5]
-            local d6 = dots[6]
-            d1.Visible = true
-            d2.Visible = true
-            d3.Visible = true
-            d4.Visible = true
-            d5.Visible = true
-            d6.Visible = true
+            for _, d in ipairs(dots) do
+                d.Visible = true
+            end
         end
     end
 
@@ -831,20 +687,42 @@ inputSvc.InputEnded:Connect(function(inp)
     if inp == dragInput then
         resetJoystick()
     end
+    if kmTypes[inp.UserInputType] then
+        lastKMTime = tick()
+        updateJumpVisibility()
+    end
+end)
+
+inputSvc.InputBegan:Connect(function(inp)
+    if kmTypes[inp.UserInputType] then
+        lastKMTime = tick()
+        updateJumpVisibility()
+    end
+end)
+
+inputSvc.TouchEnded:Connect(function(inp)
+    if inp == dragInput then
+        resetJoystick()
+    end
 end)
 
 inputSvc.WindowFocusReleased:Connect(function()
     resetJoystick()
     isHoldingJump = false
-    jumpBtn.Image = "rbxassetid://120976481677763"
+    jumpBtn.Image = JUMP_IDLE
+end)
+
+guiSvc.MenuOpened:Connect(function()
+    resetJoystick()
+    isHoldingJump = false
+    jumpBtn.Image = JUMP_IDLE
 end)
 
 runSvc.Stepped:Connect(function()
     local curPing = getPing()
 
     table.insert(pingHist, curPing)
-    local phc = #pingHist
-    if phc > maxPing then
+    if #pingHist > maxPing then
         table.remove(pingHist, 1)
     end
 
@@ -853,32 +731,34 @@ runSvc.Stepped:Connect(function()
         pSum = pSum + v
     end
 
-    local pLen = #pingHist
-    local avgPing = pSum / pLen
-
-    local pDiff = avgPing - smoothPing
-    local pMod = pDiff * 0.1
-    smoothPing = smoothPing + pMod
+    local avgPing = pSum / #pingHist
+    smoothPing = smoothPing + (avgPing - smoothPing) * 0.1
 
     local pSec = smoothPing / 1000
-    local cMod = pSec * 1.2
-    local bMod = pSec * 1.5
-
-    coyoteTime = baseCoyote + cMod
-    bufferTime = baseBuffer + bMod
+    coyoteTime = baseCoyote + pSec * 1.2
+    bufferTime = baseBuffer + pSec * 1.5
 end)
 
 runSvc.RenderStepped:Connect(function()
-    local en = sysEnabled
-    if en then
+    if isDrag and dragInput then
+        local st = dragInput.UserInputState
+        if st == Enum.UserInputState.End or st == Enum.UserInputState.Cancel then
+            resetJoystick()
+        end
+    end
+
+    if isDrag and hasMoved then
+        stickBase.Visible = true
+        stick.Visible = true
+    end
+
+    if sysEnabled then
         local c = player.Character
         if c then
             local h = c:FindFirstChild("Humanoid")
             if h then
-                if isSwim then
-                    if isHoldingJump then
-                        h.Jump = true
-                    end
+                if isSwim and isHoldingJump then
+                    h.Jump = true
                 end
                 h:Move(moveVec, true)
             end
@@ -887,8 +767,7 @@ runSvc.RenderStepped:Connect(function()
 end)
 
 task.spawn(function()
-    local en = sysEnabled
-    if en then
+    if sysEnabled then
         ensureUI()
     end
 end)
@@ -897,42 +776,26 @@ task.spawn(function()
     task.wait(0.1)
     captureAnim = true
     capArea.BackgroundTransparency = 0.5
+
     local elap = 0
-    while true do
-        if elap >= 1.5 then
-            break
-        end
+    while elap < 1.5 do
         if not captureAnim then
             capArea.BackgroundTransparency = 1
             return
         end
-        local wt = task.wait()
-        elap = elap + wt
-    end
-
-    if not captureAnim then
-        capArea.BackgroundTransparency = 1
-        return
+        elap = elap + task.wait()
     end
 
     local fElap = 0
-    while true do
-        if fElap >= 0.6 then
-            break
-        end
+    while fElap < 0.6 do
         if not captureAnim then
             capArea.BackgroundTransparency = 1
             return
         end
-        local wt2 = task.wait()
-        fElap = fElap + wt2
-
-        local ratio = fElap / 0.6
-        local clampRatio = math.clamp(ratio, 0, 1)
-        local transMod = 0.5 * clampRatio
-        local finalTrans = 0.5 + transMod
-        capArea.BackgroundTransparency = finalTrans
+        fElap = fElap + task.wait()
+        capArea.BackgroundTransparency = 0.5 + 0.5 * math.clamp(fElap / 0.6, 0, 1)
     end
+
     capArea.BackgroundTransparency = 1
     captureAnim = false
 end)
