@@ -3,14 +3,6 @@ if not game:IsLoaded() then
 end
 
 local Players = game:GetService("Players")
-local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
-local touchGui = playerGui:FindFirstChild("TouchGui")
-
-if not touchGui or not touchGui.Enabled then
-    return
-end
-
 local runSvc = game:GetService("RunService")
 local inputSvc = game:GetService("UserInputService")
 local stats = game:GetService("Stats")
@@ -21,8 +13,22 @@ if not inputSvc.TouchEnabled then
     return
 end
 
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local touchGui = playerGui:FindFirstChild("TouchGui") or playerGui:WaitForChild("TouchGui", 10)
+if not touchGui then
+    return
+end
+
+local envOk, env = pcall(function()
+    return getgenv()
+end)
+if not envOk or type(env) ~= "table" then
+    env = _G
+end
+
 local scriptKey = "CustomMobControls"
-local env = getgenv()
 if env[scriptKey] then
     return
 end
@@ -45,6 +51,7 @@ local lastJumpPress = 0
 local lastJumpReq = 0
 local isHoldingJump = false
 local holdId = 0
+local jumpInput = nil
 local isSwim = false
 
 local charConns = {}
@@ -56,6 +63,9 @@ local jumpPinned = false
 local lastKMTime = 0
 local kmWindow = 1.5
 
+local vehicleActive = false
+local activeVehicleSeat = nil
+
 local kmTypes = {
     [Enum.UserInputType.Keyboard] = true,
     [Enum.UserInputType.MouseButton1] = true,
@@ -63,11 +73,26 @@ local kmTypes = {
     [Enum.UserInputType.MouseButton3] = true,
 }
 
+local function getGuiParent()
+    local ok, result = pcall(function()
+        if gethui then
+            return gethui()
+        end
+        return nil
+    end)
+    if ok and result then
+        return result
+    end
+    return coreGui
+end
+
 local function sendJumpRequest()
     local signal = inputSvc.JumpRequest
     if firesignal then
-        pcall(firesignal, signal)
-        return
+        local ok = pcall(firesignal, signal)
+        if ok then
+            return
+        end
     end
     if getconnections then
         local ok, conns = pcall(getconnections, signal)
@@ -111,7 +136,9 @@ local function inputHidOriginal()
     return false
 end
 
-local oldGui1 = coreGui:FindFirstChild("TouchGuiV2")
+local guiParent = getGuiParent()
+
+local oldGui1 = guiParent:FindFirstChild("TouchGuiV2")
 if oldGui1 then
     oldGui1:Destroy()
 end
@@ -123,7 +150,6 @@ end
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "TouchGuiV2"
-gui.Parent = coreGui
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Global
 gui.DisplayOrder = -1
@@ -131,10 +157,16 @@ gui.Enabled = true
 gui.IgnoreGuiInset = false
 gui.ClipToDeviceSafeArea = false
 gui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.FullscreenExtension
+local guiOk = pcall(function()
+    gui.Parent = guiParent
+end)
+if not guiOk then
+    guiParent = playerGui
+    gui.Parent = playerGui
+end
 
 local capGui = Instance.new("ScreenGui")
 capGui.Name = "JoystickCaptureYeBro"
-capGui.Parent = playerGui
 capGui.ResetOnSpawn = false
 capGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
 capGui.DisplayOrder = -99999
@@ -142,6 +174,7 @@ capGui.Enabled = sysEnabled
 capGui.IgnoreGuiInset = false
 capGui.ClipToDeviceSafeArea = false
 capGui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.FullscreenExtension
+capGui.Parent = playerGui
 
 local capArea = Instance.new("Frame")
 capArea.Name = "CaptureArea"
@@ -153,7 +186,6 @@ capArea.BackgroundTransparency = 1
 capArea.Active = true
 capArea.ZIndex = 1
 capArea.Selectable = false
-capArea.Rotation = 0
 capArea.BorderSizePixel = 0
 
 local stickBase = Instance.new("ImageLabel")
@@ -166,7 +198,6 @@ stickBase.Visible = false
 stickBase.ZIndex = 99991
 stickBase.Active = false
 stickBase.Selectable = false
-stickBase.Rotation = 0
 stickBase.BorderSizePixel = 0
 local ucBase = Instance.new("UICorner")
 ucBase.CornerRadius = UDim.new(1, 0)
@@ -185,7 +216,6 @@ for i = 1, 6 do
     d.ZIndex = 99991
     d.Active = false
     d.Selectable = false
-    d.Rotation = 0
     d.BorderSizePixel = 0
     local uc = Instance.new("UICorner")
     uc.CornerRadius = UDim.new(1, 0)
@@ -203,7 +233,6 @@ stick.Visible = false
 stick.ZIndex = 99992
 stick.Active = false
 stick.Selectable = false
-stick.Rotation = 0
 stick.BorderSizePixel = 0
 stick.AutoButtonColor = false
 local ucStick = Instance.new("UICorner")
@@ -222,7 +251,6 @@ jumpBtn.Image = JUMP_IDLE
 jumpBtn.AutoButtonColor = false
 jumpBtn.Active = true
 jumpBtn.Selectable = false
-jumpBtn.Rotation = 0
 jumpBtn.BorderSizePixel = 0
 jumpBtn.Visible = true
 
@@ -244,15 +272,26 @@ local function resetJoystick()
     moveVec = Vector3.new(0, 0, 0)
 end
 
+local function releaseJump()
+    isHoldingJump = false
+    jumpInput = nil
+    holdId = holdId + 1
+    jumpBtn.Image = JUMP_IDLE
+end
+
 local function updateJumpVisibility()
+    local hum = getHum()
+    local seated = hum and hum.SeatPart ~= nil
     local ob = origJump
     if not ob or not ob.Parent then
+        jumpBtn.Visible = true
+        jumpBtn.Active = true
         return
     end
-    if ob.Visible then
+    if ob.Visible or seated then
         jumpPinned = false
         jumpBtn.Visible = true
-        jumpBtn.Active = ob.Active
+        jumpBtn.Active = true
         return
     end
     if jumpPinned or inputHidOriginal() then
@@ -274,6 +313,16 @@ local function clearConns()
     charConns = {}
 end
 
+local uiConns = {}
+local function clearUiConns()
+    for _, c in ipairs(uiConns) do
+        if c and c.Connected then
+            c:Disconnect()
+        end
+    end
+    uiConns = {}
+end
+
 task.spawn(function()
     local gotJoy = false
     local gotJump = false
@@ -282,9 +331,9 @@ task.spawn(function()
     while true do
         task.wait(0.1)
 
-        if gui.Parent ~= coreGui then
+        if gui.Parent ~= guiParent then
             pcall(function()
-                gui.Parent = coreGui
+                gui.Parent = guiParent
             end)
         end
         if capGui.Parent ~= playerGui then
@@ -308,18 +357,19 @@ task.spawn(function()
                     end
 
                     if currentJumpBtn ~= jBtnDefault then
+                        clearUiConns()
                         currentJumpBtn = jBtnDefault
                         origJump = jBtnDefault
 
-                        jBtnDefault:GetPropertyChangedSignal("Visible"):Connect(updateJumpVisibility)
-                        jBtnDefault:GetPropertyChangedSignal("Active"):Connect(updateJumpVisibility)
+                        table.insert(uiConns, jBtnDefault:GetPropertyChangedSignal("Visible"):Connect(updateJumpVisibility))
+                        table.insert(uiConns, jBtnDefault:GetPropertyChangedSignal("Active"):Connect(updateJumpVisibility))
 
                         jBtnDefault.ImageTransparency = 1
-                        jBtnDefault:GetPropertyChangedSignal("ImageTransparency"):Connect(function()
+                        table.insert(uiConns, jBtnDefault:GetPropertyChangedSignal("ImageTransparency"):Connect(function()
                             if jBtnDefault.ImageTransparency ~= 1 then
                                 jBtnDefault.ImageTransparency = 1
                             end
-                        end)
+                        end))
                     end
                 end
 
@@ -342,47 +392,67 @@ task.spawn(function()
     end
 end)
 
-local ControlModule = player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"):WaitForChild("ControlModule")
-local VehicleController = require(ControlModule:WaitForChild("VehicleController"))
-local originalUpdate = VehicleController.Update
-local isHooked = false
-local activeVehicleSeat = nil
+task.spawn(function()
+    local ok, err = pcall(function()
+        local pScripts = player:WaitForChild("PlayerScripts")
+        local pModule = pScripts:WaitForChild("PlayerModule")
+        local ctrlModule = pModule:WaitForChild("ControlModule")
 
-local function hookVehicleController()
-    if isHooked then
-        return
-    end
-    isHooked = true
-    VehicleController.Update = function(self, p31, p32, p33)
-        local mv, iv = originalUpdate(self, p31, p32, p33)
-        local vs = self.vehicleSeat
-        if vs then
-            activeVehicleSeat = vs
-            local thr = 0
-            local mz = moveVec.Z
-            if mz < -0.1 then
-                thr = 1
-            elseif mz > 0.1 then
-                thr = -1
+        local vcOk, VehicleController = pcall(function()
+            return require(ctrlModule:WaitForChild("VehicleController"))
+        end)
+        if vcOk and type(VehicleController) == "table" and type(VehicleController.Update) == "function" then
+            local originalUpdate = VehicleController.Update
+            VehicleController.Update = function(self, ...)
+                local mv, iv = originalUpdate(self, ...)
+                local vs = self.vehicleSeat
+                if vs and sysEnabled then
+                    local thr = 0
+                    local mz = moveVec.Z
+                    if mz < -0.1 then
+                        thr = 1
+                    elseif mz > 0.1 then
+                        thr = -1
+                    end
+                    pcall(function()
+                        vs.ThrottleFloat = thr
+                        vs.SteerFloat = math.clamp(moveVec.X, -1, 1)
+                    end)
+                end
+                return mv, iv
             end
-            vs.ThrottleFloat = thr
-            vs.SteerFloat = math.clamp(moveVec.X, -1, 1)
         end
-        return mv, iv
-    end
-end
 
-local function unhookVehicleController()
-    if not isHooked then
+        local pMod = require(pModule)
+        local ctrl = pMod:GetControls()
+        local ogMove = ctrl.GetMoveVector
+
+        ctrl.GetMoveVector = function(self, ...)
+            if sysEnabled then
+                return moveVec
+            end
+            return ogMove(self, ...)
+        end
+    end)
+    if not ok then
+        warn(err)
+    end
+end)
+
+local function doJump(hum, force)
+    if not hum or not hum.Parent then
         return
     end
-    isHooked = false
-    VehicleController.Update = originalUpdate
-    local vs = activeVehicleSeat
-    if vs then
-        vs.ThrottleFloat = 0
-        vs.SteerFloat = 0
-        activeVehicleSeat = nil
+    lastJumpReq = tick()
+    sendJumpRequest()
+    if hum.Sit then
+        hum.Sit = false
+    end
+    hum.Jump = true
+    if not isSwim or force then
+        pcall(function()
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        end)
     end
 end
 
@@ -392,47 +462,29 @@ local function setupCharacter(c)
     lastJumpPress = 0
     lastJumpReq = 0
     isSwim = false
+    vehicleActive = false
+    activeVehicleSeat = nil
 
     local hum = c:WaitForChild("Humanoid", 5)
     if not hum then
         return
     end
 
-    local seatConn = hum:GetPropertyChangedSignal("Sit"):Connect(function()
-        local h = getHum()
-        if not h then
-            return
-        end
-        if h.Sit then
-            hookVehicleController()
-        else
-            unhookVehicleController()
-        end
-    end)
-    table.insert(charConns, seatConn)
-
-    if hum.Sit then
-        hookVehicleController()
-    end
-
     local function handleLand()
         local diff = tick() - lastJumpPress
-        if diff <= bufferTime then
+        if lastJumpPress > 0 and diff <= bufferTime then
             lastJumpPress = 0
             task.defer(function()
-                if hum then
-                    local hj = Enum.HumanoidStateType.Jumping
-                    if hum:GetState() ~= hj then
-                        lastJumpReq = tick()
-                        sendJumpRequest()
-                        hum:ChangeState(hj)
+                if hum and hum.Parent then
+                    if hum:GetState() ~= Enum.HumanoidStateType.Jumping then
+                        doJump(hum)
                     end
                 end
             end)
         end
     end
 
-    local stateConn = hum.StateChanged:Connect(function(old, new)
+    table.insert(charConns, hum.StateChanged:Connect(function(old, new)
         isSwim = new == Enum.HumanoidStateType.Swimming
 
         if new == Enum.HumanoidStateType.Freefall then
@@ -441,21 +493,14 @@ local function setupCharacter(c)
             end
         end
 
-        if new == Enum.HumanoidStateType.Landed then
+        if new == Enum.HumanoidStateType.Landed
+            or new == Enum.HumanoidStateType.Running
+            or new == Enum.HumanoidStateType.RunningNoPhysics then
             handleLand()
         end
+    end))
 
-        if new == Enum.HumanoidStateType.Running then
-            handleLand()
-        end
-
-        if new == Enum.HumanoidStateType.RunningNoPhysics then
-            handleLand()
-        end
-    end)
-    table.insert(charConns, stateConn)
-
-    local floorConn = hum:GetPropertyChangedSignal("FloorMaterial"):Connect(function()
+    table.insert(charConns, hum:GetPropertyChangedSignal("FloorMaterial"):Connect(function()
         if hum.FloorMaterial == Enum.Material.Air then
             if tick() - lastJumpReq > 0.25 then
                 lastGrounded = tick()
@@ -463,8 +508,19 @@ local function setupCharacter(c)
         else
             handleLand()
         end
-    end)
-    table.insert(charConns, floorConn)
+    end))
+
+    table.insert(charConns, hum:GetPropertyChangedSignal("SeatPart"):Connect(function()
+        updateJumpVisibility()
+        if not hum.SeatPart and activeVehicleSeat then
+            pcall(function()
+                activeVehicleSeat.ThrottleFloat = 0
+                activeVehicleSeat.SteerFloat = 0
+            end)
+            activeVehicleSeat = nil
+            vehicleActive = false
+        end
+    end))
 end
 
 local function ensureUI()
@@ -473,29 +529,11 @@ local function ensureUI()
     end
     gui.Enabled = true
     capGui.Enabled = sysEnabled
-    if origJump then
-        updateJumpVisibility()
-    else
-        jumpBtn.Visible = true
-    end
+    updateJumpVisibility()
 end
 
-task.spawn(function()
-    local pScripts = player:WaitForChild("PlayerScripts")
-    local pMod = require(pScripts:WaitForChild("PlayerModule"))
-    local ctrl = pMod:GetControls()
-    local ogMove = ctrl.GetMoveVector
-
-    ctrl.GetMoveVector = function(self, ...)
-        if sysEnabled then
-            return moveVec
-        end
-        return ogMove(self, ...)
-    end
-end)
-
 if player.Character then
-    setupCharacter(player.Character)
+    task.spawn(setupCharacter, player.Character)
 end
 
 player.CharacterAdded:Connect(function(c)
@@ -505,6 +543,8 @@ player.CharacterAdded:Connect(function(c)
     smoothPing = 0
     pingHist = {}
     isSwim = false
+    resetJoystick()
+    releaseJump()
 
     task.wait(0.1)
     setupCharacter(c)
@@ -518,22 +558,14 @@ local function reqJump()
         return
     end
 
-    sendJumpRequest()
-
     if isSwim then
+        sendJumpRequest()
         hum.Jump = true
         return
     end
 
-    if hum.Sit then
-        hum.Sit = false
-        hum.Jump = true
-        lastJumpReq = tick()
-        task.defer(function()
-            if hum then
-                hum:ChangeState(Enum.HumanoidStateType.Jumping)
-            end
-        end)
+    if hum.Sit or hum.SeatPart then
+        doJump(hum, true)
         return
     end
 
@@ -541,29 +573,33 @@ local function reqJump()
     local state = hum:GetState()
     local inAir = hum.FloorMaterial == Enum.Material.Air
 
-    local canCoyote = false
-    if t - lastGrounded <= coyoteTime and lastGrounded > 0 then
-        canCoyote = true
-    end
-
     if state == Enum.HumanoidStateType.Climbing then
-        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        doJump(hum, true)
         return
     end
+
+    local canCoyote = lastGrounded > 0 and (t - lastGrounded) <= coyoteTime
 
     if not inAir or canCoyote then
         lastGrounded = 0
-        lastJumpReq = tick()
-        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        doJump(hum)
         return
     end
 
-    if inAir then
-        lastJumpPress = t
-    end
+    sendJumpRequest()
+    lastJumpPress = t
 end
 
-jumpBtn.MouseButton1Down:Connect(function()
+jumpBtn.InputBegan:Connect(function(inp)
+    local it = inp.UserInputType
+    if it ~= Enum.UserInputType.Touch and it ~= Enum.UserInputType.MouseButton1 then
+        return
+    end
+    if jumpInput then
+        return
+    end
+
+    jumpInput = inp
     jumpBtn.Image = JUMP_PRESSED
     isHoldingJump = true
     holdId = holdId + 1
@@ -575,34 +611,21 @@ jumpBtn.MouseButton1Down:Connect(function()
         while isHoldingJump and holdId == myId do
             local hum = getHum()
             if hum then
-                sendJumpRequest()
-
-                if not isSwim then
-                    if hum.FloorMaterial ~= Enum.Material.Air then
-                        if not hum.Sit then
-                            lastJumpReq = tick()
-                            hum:ChangeState(Enum.HumanoidStateType.Jumping)
-                        end
-                    else
-                        if tick() - lastJumpPress <= bufferTime then
-                            lastJumpPress = tick()
-                        end
-                    end
+                if isSwim then
+                    sendJumpRequest()
+                    hum.Jump = true
+                elseif hum.SeatPart then
+                    doJump(hum, true)
+                elseif hum.FloorMaterial ~= Enum.Material.Air then
+                    doJump(hum)
+                else
+                    sendJumpRequest()
+                    lastJumpPress = tick()
                 end
             end
             task.wait(0.05)
         end
     end)
-end)
-
-jumpBtn.MouseButton1Up:Connect(function()
-    jumpBtn.Image = JUMP_IDLE
-    isHoldingJump = false
-end)
-
-jumpBtn.MouseLeave:Connect(function()
-    jumpBtn.Image = JUMP_IDLE
-    isHoldingJump = false
 end)
 
 local function updateJoyVisual(cpos, df)
@@ -653,28 +676,20 @@ capArea.InputBegan:Connect(function(inp)
 end)
 
 inputSvc.InputChanged:Connect(function(inp)
-    if not sysEnabled then
-        return
-    end
-    if not isDrag then
-        return
-    end
-    if inp ~= dragInput then
+    if not sysEnabled or not isDrag or inp ~= dragInput then
         return
     end
 
     local cpos = Vector2.new(inp.Position.X, inp.Position.Y)
     local df = cpos - startPos
 
-    if not hasMoved then
-        if df.Magnitude > 10 then
-            hasMoved = true
-            stickBase.Position = UDim2.new(0, startPos.X - 20, 0, startPos.Y - 20)
-            stickBase.Visible = true
-            stick.Visible = true
-            for _, d in ipairs(dots) do
-                d.Visible = true
-            end
+    if not hasMoved and df.Magnitude > 10 then
+        hasMoved = true
+        stickBase.Position = UDim2.new(0, startPos.X - 20, 0, startPos.Y - 20)
+        stickBase.Visible = true
+        stick.Visible = true
+        for _, d in ipairs(dots) do
+            d.Visible = true
         end
     end
 
@@ -686,6 +701,9 @@ end)
 inputSvc.InputEnded:Connect(function(inp)
     if inp == dragInput then
         resetJoystick()
+    end
+    if inp == jumpInput then
+        releaseJump()
     end
     if kmTypes[inp.UserInputType] then
         lastKMTime = tick()
@@ -704,39 +722,44 @@ inputSvc.TouchEnded:Connect(function(inp)
     if inp == dragInput then
         resetJoystick()
     end
+    if inp == jumpInput then
+        releaseJump()
+    end
 end)
 
 inputSvc.WindowFocusReleased:Connect(function()
     resetJoystick()
-    isHoldingJump = false
-    jumpBtn.Image = JUMP_IDLE
+    releaseJump()
 end)
 
 guiSvc.MenuOpened:Connect(function()
     resetJoystick()
-    isHoldingJump = false
-    jumpBtn.Image = JUMP_IDLE
+    releaseJump()
 end)
 
-runSvc.Stepped:Connect(function()
-    local curPing = getPing()
+task.spawn(function()
+    while true do
+        local curPing = getPing()
 
-    table.insert(pingHist, curPing)
-    if #pingHist > maxPing then
-        table.remove(pingHist, 1)
+        table.insert(pingHist, curPing)
+        if #pingHist > maxPing then
+            table.remove(pingHist, 1)
+        end
+
+        local pSum = 0
+        for _, v in ipairs(pingHist) do
+            pSum = pSum + v
+        end
+
+        local avgPing = pSum / #pingHist
+        smoothPing = smoothPing + (avgPing - smoothPing) * 0.3
+
+        local pSec = smoothPing / 1000
+        coyoteTime = baseCoyote + pSec * 1.2
+        bufferTime = baseBuffer + pSec * 1.5
+
+        task.wait(0.25)
     end
-
-    local pSum = 0
-    for _, v in ipairs(pingHist) do
-        pSum = pSum + v
-    end
-
-    local avgPing = pSum / #pingHist
-    smoothPing = smoothPing + (avgPing - smoothPing) * 0.1
-
-    local pSec = smoothPing / 1000
-    coyoteTime = baseCoyote + pSec * 1.2
-    bufferTime = baseBuffer + pSec * 1.5
 end)
 
 runSvc.RenderStepped:Connect(function()
@@ -752,16 +775,44 @@ runSvc.RenderStepped:Connect(function()
         stick.Visible = true
     end
 
-    if sysEnabled then
-        local c = player.Character
-        if c then
-            local h = c:FindFirstChild("Humanoid")
-            if h then
-                if isSwim and isHoldingJump then
-                    h.Jump = true
-                end
-                h:Move(moveVec, true)
-            end
+    if not sysEnabled then
+        return
+    end
+
+    local h = getHum()
+    if not h then
+        return
+    end
+
+    if isSwim and isHoldingJump then
+        h.Jump = true
+    end
+
+    h:Move(moveVec, true)
+
+    local seat = h.SeatPart
+    if seat and seat:IsA("VehicleSeat") then
+        local thr = 0
+        local mz = moveVec.Z
+        if mz < -0.1 then
+            thr = 1
+        elseif mz > 0.1 then
+            thr = -1
+        end
+        local steer = math.clamp(moveVec.X, -1, 1)
+        if thr ~= 0 or math.abs(steer) > 0.05 then
+            vehicleActive = true
+            activeVehicleSeat = seat
+            pcall(function()
+                seat.ThrottleFloat = thr
+                seat.SteerFloat = steer
+            end)
+        elseif vehicleActive then
+            vehicleActive = false
+            pcall(function()
+                seat.ThrottleFloat = 0
+                seat.SteerFloat = 0
+            end)
         end
     end
 end)
